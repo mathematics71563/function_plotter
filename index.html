@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Function Plotter</title>
+  <style>
+    :root{--bg:#111;--panel:#0f1720;--accent:#06b6d4;--muted:#9ca3af}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, sans-serif;background:linear-gradient(180deg,#071029 0%, #04111a 100%);color:#e6eef6}
+    .app{display:grid;grid-template-columns:320px 1fr;height:100vh;gap:12px;padding:12px}
+    .panel{background:rgba(255,255,255,0.03);border-radius:12px;padding:12px;box-shadow:0 6px 20px rgba(2,6,23,0.6);overflow:auto}
+    h1{font-size:18px;margin:0 0 8px}
+    label{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+    input[type=text], select, textarea{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    .func-row{display:flex;gap:8px;align-items:center;margin-top:8px}
+    .func-row input[type=text]{flex:1}
+    .btn{background:var(--accent);border:none;padding:8px 10px;border-radius:8px;color:#022;cursor:pointer}
+    .small{padding:6px 8px;font-size:13px}
+    canvas{width:100%;height:100%;display:block;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.00));}
+    .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+    .preset{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:8px;cursor:pointer;font-size:13px}
+    .functions-list{margin-top:8px}
+    .row-btn{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:6px;border-radius:8px;color:var(--muted);cursor:pointer}
+    .footer{font-size:12px;color:var(--muted);margin-top:12px}
+    .top-controls{display:flex;gap:8px}
+  </style>
+  <!-- math.js for parsing / evaluating expressions -->
+  <script src="https://cdn.jsdelivr.net/npm/mathjs@11.8.0/lib/browser/math.js"></script>
+</head>
+<body>
+  <div class="app">
+    <div class="panel" style="min-width:300px;">
+      <h1>Function Plotter</h1>
+      <div class="top-controls">
+        <button id="addDefault" class="btn small">Add</button>
+        <button id="autofit" class="row-btn small">Auto-fit Y</button>
+        <button id="exportPNG" class="row-btn small">Export PNG</button>
+      </div>
+
+      <label>Function (use variable `x`):</label>
+      <div class="func-row">
+        <input id="fnInput" type="text" placeholder="e.g. sin(x) + 0.5*x" value="sin(x)" />
+        <input id="colorInput" type="color" value="#06b6d4" style="width:44px;padding:0;border-radius:8px;border:1px solid rgba(255,255,255,0.04)" />
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="minX" type="text" placeholder="x min" value="-10" />
+        <input id="maxX" type="text" placeholder="x max" value="10" />
+      </div>
+      <label>Samples (more = smoother):</label>
+      <input id="samples" type="text" value="1200" />
+
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <label style="flex:1">Grid every</label>
+        <input id="gridStep" type="text" value="1" style="width:80px" />
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <label style="flex:1">Y auto-fit</label>
+        <input id="yAuto" type="checkbox" checked />
+      </div>
+
+      <label>Functions (multiple) — add then click Plot</label>
+      <div class="functions-list" id="functionsList"></div>
+
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="addFunction" class="btn small" style="flex:1">Add to list</button>
+        <button id="plotAll" class="btn small" style="flex:1">Plot all</button>
+      </div>
+
+      <label>Presets</label>
+      <div class="presets">
+        <div class="preset" data-fn="x">x</div>
+        <div class="preset" data-fn="x^2">x^2</div>
+        <div class="preset" data-fn="x^3">x^3</div>
+        <div class="preset" data-fn="1/x">1/x</div>
+        <div class="preset" data-fn="sin(x)">sin(x)</div>
+        <div class="preset" data-fn="cos(x)">cos(x)</div>
+        <div class="preset" data-fn="tan(x)">tan(x)</div>
+        <div class="preset" data-fn="sin(x)/x">sinc</div>
+        <div class="preset" data-fn="x* cos(x)">x*cos(x)</div>
+        <div class="preset" data-fn="exp(-x^2)">exp(-x^2)</div>
+      </div>
+
+      <div class="footer">Tip: use math.js syntax: e.g. <code>sin(x)+0.5*x^2</code>. Functions: sin, cos, tan, cot(x)=1/tan(x), sec, csc, exp, log, sqrt, abs, sign, etc. Use parentheses. Click & drag to pan, wheel to zoom.</div>
+    </div>
+
+    <div class="panel" style="position:relative;">
+      <canvas id="canvas"></canvas>
+      <div style="position:absolute;left:12px;top:12px;background:rgba(2,6,23,0.6);padding:6px;border-radius:8px;font-size:13px">
+        <div id="coords">x: -, y: -</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  let DPR = window.devicePixelRatio || 1;
+  function resize(){
+    DPR = window.devicePixelRatio || 1;
+    canvas.width = canvas.clientWidth * DPR;
+    canvas.height = canvas.clientHeight * DPR;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    render();
+  }
+  window.addEventListener('resize', resize);
+
+  // state
+  const state = {
+    funcs: [],
+    xmin: -10, xmax: 10, ymin: -6, ymax: 6,
+    samples: 1200,
+    gridStep: 1,
+    panX: 0, panY: 0, scale: 1,
+    dragging: false, dragStart: null,
+  };
+
+  // DOM refs
+  const fnInput = document.getElementById('fnInput');
+  const addFunction = document.getElementById('addFunction');
+  const functionsList = document.getElementById('functionsList');
+  const colorInput = document.getElementById('colorInput');
+  const minX = document.getElementById('minX');
+  const maxX = document.getElementById('maxX');
+  const samplesInput = document.getElementById('samples');
+  const gridStep = document.getElementById('gridStep');
+  const yAuto = document.getElementById('yAuto');
+  const plotAll = document.getElementById('plotAll');
+  const addDefault = document.getElementById('addDefault');
+  const autofitBtn = document.getElementById('autofit');
+  const exportPNG = document.getElementById('exportPNG');
+
+  const presets = document.querySelectorAll('.preset');
+  presets.forEach(p => p.addEventListener('click', ()=>{ fnInput.value = p.dataset.fn; }));
+
+  function addFnToList(expr, color){
+    const id = Math.random().toString(36).slice(2,9);
+    const item = {id, expr, color};
+    state.funcs.push(item);
+    renderFuncList();
+  }
+  addDefault.onclick = ()=> addFnToList(fnInput.value, colorInput.value);
+
+  addFunction.onclick = ()=>{
+    addFnToList(fnInput.value, colorInput.value);
+  }
+
+  function renderFuncList(){
+    functionsList.innerHTML = '';
+    state.funcs.forEach(f => {
+      const row = document.createElement('div');
+      row.style.display = 'flex'; row.style.justifyContent='space-between'; row.style.alignItems='center'; row.style.marginTop='6px';
+      row.innerHTML = `<div style="display:flex;gap:8px;align-items:center"><div style="width:14px;height:14px;background:${f.color};border-radius:3px;border:1px solid rgba(255,255,255,0.06)"></div><div style="font-size:13px">${escapeHtml(f.expr)}</div></div>`;
+      const controls = document.createElement('div');
+      const del = document.createElement('button'); del.className='row-btn'; del.textContent='Delete';
+      del.onclick = ()=>{ state.funcs = state.funcs.filter(x=>x.id!==f.id); renderFuncList(); };
+      const edit = document.createElement('button'); edit.className='row-btn'; edit.textContent='Edit';
+      edit.onclick = ()=>{ fnInput.value = f.expr; colorInput.value = f.color; };
+      controls.appendChild(edit); controls.appendChild(del);
+      row.appendChild(controls);
+      functionsList.appendChild(row);
+    });
+  }
+
+  function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  plotAll.onclick = ()=>{
+    state.xmin = parseFloat(minX.value) || -10;
+    state.xmax = parseFloat(maxX.value) || 10;
+    state.samples = parseInt(samplesInput.value) || 800;
+    state.gridStep = parseFloat(gridStep.value) || 1;
+    render();
+  }
+
+  autofitBtn.onclick = ()=>{ autoFitY(); render(); }
+
+  exportPNG.onclick = ()=>{
+    const link = document.createElement('a');
+    link.download = 'plot.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  // interaction (pan & zoom)
+  canvas.addEventListener('wheel', (e)=>{
+    e.preventDefault();
+    const delta = -e.deltaY; // positive to zoom in
+    const zoomFactor = 1 + (delta > 0 ? 0.1 : -0.1);
+    const rect = canvas.getBoundingClientRect();
+    const cx = (e.clientX - rect.left) / rect.width * (state.xmax - state.xmin) + state.xmin;
+    // zoom around cursor in x-axis only (y auto-fit still available)
+    const newRange = (state.xmax - state.xmin) / zoomFactor;
+    const center = cx;
+    const left = center - (center - state.xmin) / zoomFactor;
+    const right = left + newRange;
+    state.xmin = left; state.xmax = right;
+    render();
+  }, {passive:false});
+
+  let isDown=false, startPan=null;
+  canvas.addEventListener('mousedown',(e)=>{ isDown=true; startPan={x:e.clientX}; canvas.style.cursor='grabbing'; });
+  window.addEventListener('mouseup',()=>{ isDown=false; canvas.style.cursor='default'; startPan=null; });
+  window.addEventListener('mousemove',(e)=>{
+    const coordsEl = document.getElementById('coords');
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left)/rect.width;
+    const my = (e.clientY - rect.top)/rect.height;
+    const x = state.xmin + mx*(state.xmax-state.xmin);
+    // y transform from screen to plot
+    const y = state.ymax - my*(state.ymax-state.ymin);
+    coordsEl.textContent = `x: ${x.toFixed(4)}, y: ${y.toFixed(4)}`;
+
+    if(isDown && startPan){
+      const dx = e.clientX - startPan.x;
+      const xrange = state.xmax - state.xmin;
+      const deltaX = -dx / rect.width * xrange;
+      state.xmin += deltaX; state.xmax += deltaX;
+      startPan.x = e.clientX;
+      render();
+    }
+  });
+
+  // math helpers: compile expressions with math.js
+  function compileExpr(expr){
+    try{
+      // provide some helpful aliases: cot, sec, csc
+      const transformed = expr.replace(/\bcot\b/g,'(1/tan)').replace(/\bcsc\b/g,'(1/sin)').replace(/\bsec\b/g,'(1/cos)');
+      const node = math.parse(transformed);
+      const code = node.compile();
+      return (x)=>{
+        const scope = {x: x};
+        const v = code.evaluate(scope);
+        if(typeof v === 'number' && !isFinite(v)) return NaN;
+        return v;
+      }
+    }catch(e){
+      return null;
+    }
+  }
+
+  // sample and plot
+  function sampleAndPlot(fobj){
+    const fn = compileExpr(fobj.expr);
+    if(!fn) return null;
+    const xs = [];
+    const ys = [];
+    const N = state.samples;
+    const xmin = state.xmin, xmax = state.xmax;
+    const dx = (xmax - xmin)/N;
+    for(let i=0;i<=N;i++){
+      const x = xmin + i*dx;
+      let y;
+      try{ y = fn(x); }catch(e){ y = NaN; }
+      if(y === null || y === undefined || Number.isNaN(y)) { xs.push(x); ys.push(NaN); continue; }
+      if(typeof y !== 'number') { y = Number(y); }
+      if(!isFinite(y)) { xs.push(x); ys.push(NaN); continue; }
+      xs.push(x); ys.push(y);
+    }
+    return {xs, ys, color: fobj.color};
+  }
+
+  function autoFitY(){
+    // sample all functions quickly and set ymin/ymax based on percentiles
+    let Y = [];
+    state.funcs.forEach(f=>{
+      const s = sampleAndPlot(f);
+      if(!s) return;
+      s.ys.forEach(v=>{ if(Number.isFinite(v)) Y.push(v); });
+    });
+    if(Y.length===0) return;
+    Y.sort((a,b)=>a-b);
+    const lo = Math.floor(Y.length*0.02);
+    const hi = Math.ceil(Y.length*0.98);
+    state.ymin = Y[lo] - (Math.abs(Y[lo]) + 1)*0.1;
+    state.ymax = Y[hi] + (Math.abs(Y[hi]) + 1)*0.1;
+  }
+
+  function render(){
+    if(!canvas.clientWidth) return requestAnimationFrame(render);
+    resizeCanvasToDisplaySize();
+    // clear
+    ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+
+    // if no funcs, quick return
+    if(state.funcs.length===0){ drawGrid(); return; }
+
+    if(yAuto.checked){ autoFitY(); }
+
+    drawGrid();
+
+    // plot each function
+    state.funcs.forEach(f=>{
+      const s = sampleAndPlot(f);
+      if(!s) return;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.strokeStyle = f.color || '#06b6d4';
+      const xs = s.xs, ys = s.ys;
+      let started=false;
+      for(let i=0;i<xs.length;i++){
+        const x = xs[i], y = ys[i];
+        if(!Number.isFinite(y)) { started=false; continue; }
+        const px = mapX(x, w);
+        const py = mapY(y, h);
+        if(!started){ ctx.moveTo(px,py); started=true; } else ctx.lineTo(px,py);
+      }
+      ctx.stroke();
+    });
+  }
+
+  function drawGrid(){
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    // background
+    ctx.fillStyle = 'rgba(6,8,12,0.6)';
+    ctx.fillRect(0,0,w,h);
+    // grid lines
+    const xStep = parseFloat(gridStep.value) || state.gridStep;
+    const xmin = state.xmin, xmax = state.xmax;
+    const ymin = (state.ymin !== undefined) ? state.ymin : -6;
+    const ymax = (state.ymax !== undefined) ? state.ymax : 6;
+    state.ymin = ymin; state.ymax = ymax;
+
+    ctx.font = '12px sans-serif'; ctx.fillStyle = '#9ca3af';
+    // vertical lines
+    const startX = Math.ceil(xmin / xStep) * xStep;
+    for(let x=startX;x<=xmax+1e-9;x+=xStep){
+      const px = mapX(x, w);
+      ctx.beginPath(); ctx.lineWidth = (Math.abs(x) < 1e-9 ? 2 : 0.8);
+      ctx.strokeStyle = (Math.abs(x) < 1e-9 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)');
+      ctx.moveTo(px,0); ctx.lineTo(px,h); ctx.stroke();
+      ctx.fillStyle = '#9ca3af'; ctx.fillText(x.toFixed(2), px+4, h-6);
+    }
+    // horizontal lines
+    const yStep = parseFloat(gridStep.value) || 1;
+    const startY = Math.ceil(ymin / yStep) * yStep;
+    for(let y=startY;y<=ymax+1e-9;y+=yStep){
+      const py = mapY(y, h);
+      ctx.beginPath(); ctx.lineWidth = (Math.abs(y) < 1e-9 ? 2 : 0.8);
+      ctx.strokeStyle = (Math.abs(y) < 1e-9 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)');
+      ctx.moveTo(0,py); ctx.lineTo(w,py); ctx.stroke();
+      ctx.fillStyle = '#9ca3af'; ctx.fillText(y.toFixed(2), 6, py-6);
+    }
+  }
+
+  function mapX(x, w){
+    const t = (x - state.xmin) / (state.xmax - state.xmin);
+    return t * w;
+  }
+  function mapY(y, h){
+    const t = (y - state.ymin) / (state.ymax - state.ymin);
+    return (1 - t) * h;
+  }
+
+  function resizeCanvasToDisplaySize(){
+    const style = getComputedStyle(canvas);
+    const w = canvas.clientWidth = canvas.parentElement.clientWidth - 24;
+    const h = canvas.clientHeight = canvas.parentElement.clientHeight - 24;
+    // ensure canvas drawing buffer size
+    canvas.width = Math.floor(w * DPR);
+    canvas.height = Math.floor(h * DPR);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+
+  // initial setup
+  minX.value = state.xmin; maxX.value = state.xmax; samplesInput.value = state.samples; gridStep.value = state.gridStep;
+  window.addEventListener('load', ()=>{ resize(); render(); });
+
+  // helper: initial demo functions
+  addFnToList('sin(x)','#06b6d4');
+  addFnToList('cos(x)','#60a5fa');
+  addFnToList('x^3',' #f97316');
+
+})();
+</script>
+</body>
+</html>
